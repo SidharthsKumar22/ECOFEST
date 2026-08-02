@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>EcoFeast — Pickup Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root { --green: #2e7d32; --green-dark: #1b5e20; --bg: #f4f7f4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: #1a1a1a; }
+  header { background: var(--green-dark); color: white; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; }
+  header h1 { font-size: 20px; margin: 0; }
+  header span { font-size: 13px; opacity: 0.85; }
+  .layout { display: grid; grid-template-columns: 380px 1fr; height: calc(100vh - 56px); }
+  #map { height: 100%; width: 100%; }
+  .panel { overflow-y: auto; padding: 16px; border-right: 1px solid #ddd; background: white; }
+  .card { border: 1px solid #e0e0e0; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+  .card h3 { margin: 0 0 4px; font-size: 15px; }
+  .meta { font-size: 12px; color: #666; margin-bottom: 6px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+  .badge.fresh { background: #e6f4ea; color: var(--green-dark); }
+  .badge.warn { background: #fff4e5; color: #b26a00; }
+  .badge.risk { background: #fdecea; color: #c62828; }
+  .status { text-transform: uppercase; font-size: 11px; letter-spacing: 0.04em; color: #555; }
+  button { background: var(--green); color: white; border: none; padding: 7px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+  button:hover { background: var(--green-dark); }
+  button:disabled { background: #bbb; cursor: not-allowed; }
+  .empty { color: #888; font-size: 13px; padding: 20px 0; text-align: center; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🥗 EcoFeast — Pickup Coordination Dashboard</h1>
+  <span>AI freshness scoring · live map · Django REST backend</span>
+</header>
+
+<div class="layout">
+  <div class="panel" id="listings"><div class="empty">Loading donations…</div></div>
+  <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([22.3072, 73.1812], 12); // Vadodara default center
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let markers = [];
+
+function freshnessBadge(score) {
+  if (score === null || score === undefined) return '<span class="badge warn">scoring…</span>';
+  if (score >= 66) return `<span class="badge fresh">Fresh · ${score}%</span>`;
+  if (score >= 33) return `<span class="badge warn">Use soon · ${score}%</span>`;
+  return `<span class="badge risk">At risk · ${score}%</span>`;
+}
+
+async function loadDonations() {
+  const res = await fetch('/api/donations/');
+  const data = await res.json();
+  const listings = document.getElementById('listings');
+  listings.innerHTML = '';
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+
+  if (data.length === 0) {
+    listings.innerHTML = '<div class="empty">No active donations. Add some via /api/donations/ or the admin panel.</div>';
+    return;
+  }
+
+  data.forEach(d => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <h3>${d.description}</h3>
+      <div class="meta">${d.donor_name} · ${d.quantity_kg} kg · ${d.food_type}</div>
+      <div class="meta">${freshnessBadge(d.freshness_score)} &nbsp; ~${d.safe_hours_remaining ?? '?'}h safe</div>
+      <div class="status">${d.status}</div>
+      ${d.status === 'available' ? `<button onclick="claimDonation(${d.id})">Claim for pickup</button>` : ''}
+    `;
+    listings.appendChild(card);
+
+    if (d.donor_lat && d.donor_lng) {
+      const marker = L.marker([d.donor_lat, d.donor_lng]).addTo(map)
+        .bindPopup(`<b>${d.donor_name}</b><br>${d.description}<br>${freshnessBadge(d.freshness_score)}`);
+      markers.push(marker);
+    }
+  });
+}
+
+async function claimDonation(id) {
+  const ngoId = prompt('Enter NGO ID claiming this donation:');
+  if (!ngoId) return;
+  const res = await fetch(`/api/donations/${id}/claim/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ngo_id: ngoId })
+  });
+  if (res.ok) {
+    loadDonations();
+  } else {
+    const err = await res.json();
+    alert(err.error || 'Could not claim donation');
+  }
+}
+
+loadDonations();
+setInterval(loadDonations, 15000); // refresh every 15s
+</script>
+</body>
+</html>
